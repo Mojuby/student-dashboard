@@ -9,6 +9,8 @@ const { severity } = require('../lib/risk');
 const { weeklyMetrics, funnel, DEFINITIONS } = require('../lib/analytics');
 const config = require('../config');
 const { loadProgress } = require('../services/progress');
+const { loadCohortGrades } = require('../services/platformGrades');
+const { performanceOf } = require('../lib/groupBalance');
 const { runReminders } = require('../services/reminders');
 
 const log = (req, action, entityType, entityId, details) =>
@@ -40,12 +42,15 @@ router.get('/learners-overview', wrap(async (req, res) => {
   const p = await loadProgress({ cohortId, stackId });
   const { rows: qrows } = await query('select id, capstone_qualified from learners where cohort_id = $1', [cohortId]);
   const qual = new Map(qrows.map((r) => [r.id, r.capstone_qualified]));
+  const { rows: [srcRow] } = await query('select grading_source from cohorts where id = $1', [cohortId]);
+  const grades = srcRow?.grading_source === 'platform' ? await loadCohortGrades(cohortId) : null; // calculated total and grade
   const matched = p.learners.filter((l) => !q || l.name.toLowerCase().includes(q) || l.email.toLowerCase().includes(q));
   res.json({
     cohort: { id: p.cohort.id, number: p.cohort.number },
     total: matched.length, page: pg, pageSize,
     learners: matched.slice((pg - 1) * pageSize, pg * pageSize).map((l) => ({
       id: l.id, name: l.name, email: l.email, stack: l.stack, cohortNumber: p.cohort.number, group: l.group, capstoneQualified: qual.get(l.id) ?? null,
+      total: grades?.get(l.id)?.totals.total ?? null, grade: grades?.get(l.id)?.totals.grade ?? null, gradingSource: srcRow?.grading_source ?? null,
       completionPct: l.completionPct, scorePct: l.scorePct, latestScore: l.latestScore,
       riskStatus: l.risk.status, riskCount: l.risk.reasons.length, potentiallyDisengaged: l.risk.potentiallyDisengaged,
       weekStatuses: l.cells.filter((c) => c.isEnabled).map((c) => ({ week: c.weekNumber, status: c.status })),
@@ -73,7 +78,7 @@ router.get('/learners/:id', wrap(async (req, res) => {
 // ---------- Capstone groups ----------
 const groupSchema = z.object({
   name: z.string().trim().min(1).max(80),
-  whatsappUrl: z.string().max(2048),
+  whatsappUrl: z.string().max(2048).nullable().optional(), // can be added later
   stackId: z.string().uuid().nullable().optional(),
 });
 
@@ -85,18 +90,25 @@ router.get('/groups', wrap(async (req, res) => {
     query(`select m.group_id, l.id, l.full_name, s.name as stack from capstone_members m
            join capstone_groups g on g.id = m.group_id join learners l on l.id = m.learner_id join stacks s on s.id = l.stack_id
            where g.cohort_id = $1 order by l.full_name`, [cohortId]),
-    query(`select l.id, l.full_name, s.name as stack, l.stack_id, m.group_id from learners l join stacks s on s.id = l.stack_id
+    query(`select l.id, l.full_name, s.name as stack, l.stack_id, l.capstone_qualified, m.group_id from learners l join stacks s on s.id = l.stack_id
            left join capstone_members m on m.learner_id = l.id where l.cohort_id = $1 order by s.name, l.full_name`, [cohortId]),
   ]);
-  res.json({ groups: g.rows.map((x) => ({ ...x, members: m.rows.filter((y) => y.group_id === x.id) })), learners: l.rows });
+  const { rows: [srcRow] } = await query('select grading_source from cohorts where id = $1', [cohortId]);
+  const grades = srcRow?.grading_source === 'platform' ? await loadCohortGrades(cohortId) : null;
+  const perf = (id) => performanceOf(grades?.get(id));
+  res.json({
+    gradingSource: srcRow?.grading_source ?? null,
+    groups: g.rows.map((x) => ({ ...x, members: m.rows.filter((y) => y.group_id === x.id).map((y) => ({ ...y, performance: perf(y.id) })) })),
+    learners: l.rows.map((r) => ({ ...r, performance: perf(r.id) })),
+  });
 }));
 
 router.post('/groups', wrap(async (req, res) => {
   const cohortId = uuid(req.query.cohortId);
   const p = groupSchema.safeParse(req.body);
-  if (!p.success) throw httpError(400, 'Enter a group name and a WhatsApp link');
-  const wa = normalizeWhatsAppInvite(p.data.whatsappUrl);
-  if (!wa) throw httpError(400, 'That is not a valid WhatsApp invite link (https://chat.whatsapp.com/...)');
+  if (!p.success) throw httpError(400, 'Enter a group name');
+  const wa = p.data.whatsappUrl?.trim() ? normalizeWhatsAppInvite(p.data.whatsappUrl) : null;
+  if (p.data.whatsappUrl?.trim() && !wa) throw httpError(400, 'That is not a valid WhatsApp invite link (https://chat.whatsapp.com/...)');
   const { rows: [g] } = await query(
     'insert into capstone_groups (cohort_id, stack_id, name, whatsapp_url) values ($1,$2,$3,$4) returning id',
     [cohortId, p.data.stackId ?? null, p.data.name, wa]);
@@ -107,9 +119,9 @@ router.post('/groups', wrap(async (req, res) => {
 router.put('/groups/:id', wrap(async (req, res) => {
   const id = uuid(req.params.id);
   const p = groupSchema.safeParse(req.body);
-  if (!p.success) throw httpError(400, 'Enter a group name and a WhatsApp link');
-  const wa = normalizeWhatsAppInvite(p.data.whatsappUrl);
-  if (!wa) throw httpError(400, 'That is not a valid WhatsApp invite link (https://chat.whatsapp.com/...)');
+  if (!p.success) throw httpError(400, 'Enter a group name');
+  const wa = p.data.whatsappUrl?.trim() ? normalizeWhatsAppInvite(p.data.whatsappUrl) : null;
+  if (p.data.whatsappUrl?.trim() && !wa) throw httpError(400, 'That is not a valid WhatsApp invite link (https://chat.whatsapp.com/...)');
   const r = await query(
     'update capstone_groups set name = $2, whatsapp_url = $3, stack_id = $4, updated_at = now() where id = $1',
     [id, p.data.name, wa, p.data.stackId ?? null]);
@@ -130,6 +142,12 @@ router.put('/groups/:id/members', wrap(async (req, res) => {
     'select id from learners where id = any($1::uuid[]) and cohort_id = $2 and ($3::uuid is null or stack_id = $3)',
     [ids, g.cohort_id, g.stack_id]);
   if (ok.rowCount !== ids.length) throw httpError(400, "Every learner must be in this group's cohort (and stack, if the group is stack-specific)");
+  // Only learners who qualified for the capstone can be placed in a capstone group.
+  const { rows: notQualified } = await query('select full_name from learners where id = any($1::uuid[]) and capstone_qualified is not true order by full_name', [ids]);
+  if (notQualified.length) {
+    const names = notQualified.slice(0, 5).map((x) => x.full_name).join(', ');
+    throw httpError(400, `Only learners who qualified for the capstone can be added to a group. Not qualified: ${names}${notQualified.length > 5 ? ` and ${notQualified.length - 5} more` : ''}.`);
+  }
   await query(
     `insert into capstone_members (group_id, learner_id) select $1, unnest($2::uuid[])
      on conflict (learner_id) do update set group_id = excluded.group_id`, [id, ids]);

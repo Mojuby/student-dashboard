@@ -9,6 +9,7 @@ const { toUtcDate } = require('../lib/tz');
 const { quizSchema } = require('../lib/quiz');
 const { fetchCohortRows, buildDashboard } = require('../services/sheets');
 const storage = require('../services/storage');
+const { syncQualification } = require('../services/qualification');
 const { normalizeHttps } = require('../lib/urls');
 
 const log = (req, action, entityType, entityId, details) =>
@@ -187,8 +188,13 @@ router.put('/assessments/:id/quiz', wrap(async (req, res) => {
 // blank, not-yet-graded rows are left as "unknown", and unknown is treated as NOT qualified wherever it matters.
 router.post('/cohorts/:id/capstone-qualification/sync', wrap(async (req, res) => {
   const id = uuid(req.params.id);
-  const { rows: [c] } = await query('select number from cohorts where id = $1', [id]);
+  const { rows: [c] } = await query('select number, grading_source from cohorts where id = $1', [id]);
   if (!c) throw httpError(404, 'Cohort not found');
+  if (c.grading_source === 'platform') { // calculated by the platform: no sheet involved
+    const counts = await syncQualification(id);
+    await log(req, 'capstone.recalculate', 'cohort', id, counts);
+    return res.json({ ok: true, ...counts });
+  }
   let rows;
   try { rows = await fetchCohortRows(c.number); } catch (e) {
     logger.error('capstone.sync_sheet_failed', { message: e.message, requestId: req.id });
@@ -218,6 +224,8 @@ router.patch('/learners/:id/capstone', wrap(async (req, res) => {
   const id = uuid(req.params.id);
   const p = z.object({ qualified: z.boolean().nullable() }).safeParse(req.body);
   if (!p.success) throw httpError(400, 'Send qualified as true, false or null');
+  const { rows: [src] } = await query('select c.grading_source from learners l join cohorts c on c.id = l.cohort_id where l.id = $1', [id]);
+  if (src?.grading_source === 'platform') throw httpError(409, "This cohort's capstone qualification is calculated automatically from attendance, assessments and scores, so it cannot be set by hand.");
   const r = await query('update learners set capstone_qualified = $2 where id = $1', [id, p.data.qualified]);
   if (!r.rowCount) throw httpError(404, 'Learner not found');
   await log(req, 'capstone.set', 'learner', id, { qualified: p.data.qualified });

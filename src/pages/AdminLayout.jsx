@@ -5,7 +5,7 @@ import { useAuth } from '../auth/context';
 
 const links = [
   ['/admin', 'Setup', true], ['/admin/onboarding', 'Onboarding'], ['/admin/learners', 'Learners'], ['/admin/facilitators', 'Facilitators'],
-  ['/admin/assessments', 'Assessments'], ['/admin/schedule', 'Schedule'], ['/admin/attendance', 'Attendance'], ['/admin/surveys', 'Surveys'], ['/admin/groups', 'Capstone groups'], ['/admin/analytics', 'Analytics'], ['/admin/reports', 'Reports'],
+  ['/admin/assessments', 'Assessments'], ['/admin/schedule', 'Schedule'], ['/admin/attendance', 'Attendance'], ['/admin/scores', 'Scores'], ['/admin/surveys', 'Surveys'], ['/admin/groups', 'Capstone groups'], ['/admin/analytics', 'Analytics'], ['/admin/reports', 'Reports'],
   ['/admin/feedback', 'Feedback'], ['/admin/activity', 'Activity log'],
 ];
 

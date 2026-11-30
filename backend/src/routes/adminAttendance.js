@@ -4,6 +4,7 @@ const { query, tx } = require('../db');
 const { audit } = require('../lib/audit');
 const { wrap, httpError, uuid } = require('../lib/http');
 const { attendanceRate } = require('../lib/stats');
+const { safeSync } = require('../services/qualification');
 
 const STATUSES = ['present', 'late', 'absent', 'excused'];
 const log = (req, action, id, details) => audit({ actorId: req.user.id, action, entityType: 'attendance_session', entityId: id, details, ip: req.ip });
@@ -110,6 +111,7 @@ router.put('/attendance/sessions/:id/records', wrap(async (req, res) => {
     await audit({ db: c, actorId: req.user.id, action: 'attendance.mark', entityType: 'attendance_session', entityId: s.id, details: { saved, cleared, title: s.title }, ip: req.ip });
     return { saved, cleared };
   });
+  await safeSync(s.cohort_id); // attendance feeds the grade and capstone qualification
   res.json({ ok: true, ...out });
 }));
 

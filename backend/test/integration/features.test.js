@@ -43,6 +43,8 @@ describe('feedback, calendar, assessments, quizzes, files, capstone, reminders',
       assert.equal(bad.status, 400);
       const r = await admin.post('/api/admin/cohorts', { number: 11, week1ClassDate: '2026-11-07', stackIds: [pm, da], classTime: '09:30', classDurationMinutes: 90 });
       ok(r, 201); cohortId = r.body.cohort.id;
+      await h.db.query(`update cohorts set grading_source = 'sheet' where id = $1`, [cohortId]); // this test exercises the grading-sheet path
+
       assert.equal(r.body.cohort.calendar.created, 13, '1 cohort start + 6 classes x 2 stacks');
       const { rows } = await h.db.query(`select s.name stack, e.title, to_char(e.starts_at at time zone 'Africa/Lagos','YYYY-MM-DD HH24:MI') as at, extract(epoch from e.ends_at - e.starts_at)/60 as mins
         from events e left join stacks s on s.id = e.stack_id where e.cohort_id = $1 and e.event_type = 'class' order by s.name, e.starts_at`, [cohortId]);

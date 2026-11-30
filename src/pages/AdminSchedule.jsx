@@ -161,8 +161,8 @@ export default function AdminSchedule() {
       {sched && (
         <Card>
           <h2 className="font-heading text-lg font-bold mb-1">Capstone qualification</h2>
-          <p className="text-sm text-brand-body mb-3">Only learners marked qualified see capstone events, and unconfirmed counts as not qualified. Copy the qualification from the grading sheet, or set it per learner on the Learners page.</p>
-          <button className={btn} onClick={syncCapstone}>Sync from the grading sheet</button>
+          <p className="text-sm text-brand-body mb-3">Only learners marked qualified see capstone events, and unconfirmed counts as not qualified. For cohorts graded by the platform it is calculated automatically (30 points from attendance weeks 1-5, assessments weeks 1-4 and soft skill). Press to recalculate now.</p>
+          <button className={btn} onClick={syncCapstone}>Recalculate qualification</button>
           {capstone && <p className="mt-2 text-sm">{capstone.qualified} qualified · {capstone.notQualified} not qualified · {capstone.unknown} not yet confirmed (they will not see capstone events until the sheet has their result or you set it).</p>}
         </Card>
       )}

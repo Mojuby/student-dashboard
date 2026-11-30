@@ -51,7 +51,7 @@ test('migration 003 upgrades legacy data without altering it, and is repeatable'
     const before = await snap();
     assert.ok(before.cohorts.length === 3 && before.learners.length === 2 && before.grades.length === 1, 'snapshot must not be empty');
 
-    assert.deepEqual(await runMigrations(c, { log: () => {} }), ['003_multi_cohort_onboarding.sql', '004_feedback_calendar_assessments.sql', '005_attendance_reports.sql', '006_resources_requests_surveys.sql']);
+    assert.deepEqual(await runMigrations(c, { log: () => {} }), ['003_multi_cohort_onboarding.sql', '004_feedback_calendar_assessments.sql', '005_attendance_reports.sql', '006_resources_requests_surveys.sql', '007_platform_grading.sql']);
     assert.deepEqual(await snap(), before, 'legacy columns must be identical after the upgrade');
 
     const st = Object.fromEntries((await c.query('select number,status,is_active from cohorts')).rows.map((r) => [r.number, r]));
@@ -72,6 +72,9 @@ test('migration 003 upgrades legacy data without altering it, and is repeatable'
     await c.query(`insert into assessments (cohort_id, week_number, title, max_score, opens_at, due_at, stack_id) values ($1, 1, 'PM only', 5, now(), now() + interval '1 day', $2)`, [ids.c9, ids.s]);
     await assert.rejects(c.query(`insert into assessments (cohort_id, week_number, title, max_score, opens_at, due_at, stack_id) values ($1, 1, 'dup', 5, now(), now() + interval '1 day', $2)`, [ids.c9, ids.s]), /duplicate key/);
     await assert.rejects(c.query(`insert into assessments (cohort_id, week_number, title, max_score, opens_at, due_at) values ($1, 1, 'dup2', 5, now(), now() + interval '1 day')`, [ids.c9]), /duplicate key/, 'cohort-wide week still unique');
+    // 007: older cohorts keep reading the sheet (their results are not wiped); cohort 10 onwards is graded by the platform.
+    const src = Object.fromEntries((await c.query('select number, grading_source from cohorts')).rows.map((r) => [r.number, r.grading_source]));
+    assert.deepEqual(src, { 7: 'sheet', 9: 'sheet', 11: 'platform' });
     assert.deepEqual(await runMigrations(c, { log: () => {} }), [], 'second run applies nothing');
   } finally { await c.end(); }
 });

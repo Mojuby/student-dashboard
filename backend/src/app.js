@@ -176,7 +176,8 @@ app.use(
   require('./routes/adminReports'),
   require('./routes/adminAttendance'),
   require('./routes/adminResources'),
-  require('./routes/adminSurveys')
+  require('./routes/adminSurveys'),
+  require('./routes/adminScores')
 );
 
 app.use(

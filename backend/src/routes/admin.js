@@ -22,7 +22,7 @@ const page = (req, max = 100, def = 50) => {
 // ---------------------------------------------------------------- cohorts
 router.get('/cohorts', wrap(async (req, res) => {
   const { rows } = await query(
-    `select c.id, c.number, c.name, c.timezone, c.week1_class_date, c.is_active, c.status, c.archived_at, c.reminders_enabled,
+    `select c.id, c.number, c.name, c.timezone, c.week1_class_date, c.is_active, c.status, c.archived_at, c.reminders_enabled, c.grading_source,
             (select count(*)::int from learners l where l.cohort_id = c.id) as learner_count
      from cohorts c order by c.number desc`);
   res.json({ cohorts: rows, registrationCohortNumber: config.activeCohortNumber });

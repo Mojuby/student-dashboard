@@ -11,6 +11,8 @@ const { fetchCohortRows, buildDashboard } = require('../services/sheets');
 const { loadProgress } = require('../services/progress');
 const { getOrientation, completeOrientationItem } = require('../services/onboarding');
 const storage = require('../services/storage');
+const { loadCohortGrades } = require('../services/platformGrades');
+const { safeSync } = require('../services/qualification');
 
 const withCode = (err, code) => Object.assign(err, { errorCode: code });
 
@@ -38,6 +40,14 @@ const eventAudience = (qualifiedParam) => `(e.audience = 'everyone' and e.event_
 
 router.get('/dashboard', wrap(async (req, res) => {
   const l = await getLearner(req.user.id);
+  // Cohorts graded by the platform: everything is calculated here from the admin's attendance records, published grades,
+  // quiz scores and entered scores. The grading sheet is not read at all.
+  const { rows: [src] } = await query('select grading_source from cohorts where id = $1', [l.cohort_id]);
+  if (src.grading_source === 'platform') {
+    const mine = (await loadCohortGrades(l.cohort_id, { learnerId: l.id })).get(l.id);
+    if (!mine) throw withCode(httpError(404, 'Your grades are not available yet.'), 'NO_GRADE_RECORD');
+    return res.json(mine);
+  }
   let rows;
   try {
     rows = await fetchCohortRows(l.number);
@@ -233,6 +243,7 @@ router.post('/assessments/:id/quiz', wrap(async (req, res) => {
      on conflict (assessment_id, learner_id) do nothing returning submitted_at`,
     [a.id, l.id, JSON.stringify(p.data.answers), result.earned, result.total, result.score]);
   if (!row) throw httpError(409, 'You have already submitted this quiz.');
+  await safeSync(l.cohort_id, l.id); // a finished quiz can change capstone qualification
   res.status(201).json({ ok: true, score: result.score, maxScore: Number(a.max_score), submittedAt: row.submitted_at });
 }));
 

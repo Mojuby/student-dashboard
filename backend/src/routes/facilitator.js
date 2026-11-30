@@ -4,6 +4,7 @@ const { query, tx } = require('../db');
 const { audit } = require('../lib/audit');
 const { wrap, httpError, uuid } = require('../lib/http');
 const { loadProgress } = require('../services/progress');
+const { safeSync } = require('../services/qualification');
 
 // Facilitator scope = rows in facilitator_assignments (cohort + stack). Every read and write below is joined to it,
 // so changing a URL, query string or request body cannot reach a learner outside the assignment.
@@ -140,6 +141,7 @@ router.put('/submissions/:id/grade', wrap(async (req, res) => {
     await audit({ db: c, actorId: req.user.id, action: 'grade.save', entityType: 'submission', entityId: id, details: { score, published: !!g.published_at, cohortId: t.cohort_id }, ip: req.ip });
     return g;
   });
+  await safeSync(t.cohort_id); // a published grade can change capstone qualification
   res.json({ ok: true, grade: { score: Number(saved.score), feedback: saved.feedback, published: !!saved.published_at } });
 }));
 
@@ -161,6 +163,7 @@ router.post('/assessments/:id/publish', wrap(async (req, res) => {
     await audit({ db: c, actorId: req.user.id, action: 'grade.publish_bulk', entityType: 'assessment', entityId: id, details: { count: rows.length, cohortId }, ip: req.ip });
     return rows.length;
   });
+  await safeSync(cohortId);
   res.json({ ok: true, published: n });
 }));
 

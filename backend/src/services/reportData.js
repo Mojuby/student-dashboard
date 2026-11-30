@@ -4,12 +4,13 @@ const { computeTotals } = require('../lib/grading');
 const { mean, median, pct, distribution, attended, counted, attendanceRate } = require('../lib/stats');
 const { fetchCohortRows, buildDashboard } = require('./sheets');
 const { loadProgress } = require('./progress');
+const { loadCohortGrades } = require('./platformGrades');
 
 // Everything the SYSTEM knows about a cohort. Only the parts the admin switched on are computed, so a report without
 // performance / learner table never reads the grading sheet. Nothing is estimated: missing data is null and says so.
 async function gatherReportData(cohortId, sections, now = new Date()) {
   const { rows: [cohort] } = await query(
-    `select id, number, name, status, timezone, week1_class_date::text as week1, (week1_class_date + 35)::text as last_class from cohorts where id = $1`, [cohortId]);
+    `select id, number, name, status, timezone, grading_source, week1_class_date::text as week1, (week1_class_date + 35)::text as last_class from cohorts where id = $1`, [cohortId]);
   if (!cohort) return null;
   const data = { generatedAt: now.toISOString(), cohort, notices: [] };
 
@@ -38,7 +39,10 @@ async function gatherReportData(cohortId, sections, now = new Date()) {
 
   // ---- performance: the same totals learners see (grading sheet + published platform grades + quiz scores) ----
   let perf = null;
-  if (sections.performance || sections.learnerTable) {
+  if ((sections.performance || sections.learnerTable) && cohort.grading_source === 'platform') {
+    const g = await loadCohortGrades(cohortId); // the platform's own calculated totals; no sheet needed
+    perf = new Map([...g].map(([id, x]) => [id, { total: x.totals.hasScores ? Number(x.totals.total) : null, grade: x.totals.grade, hasScores: x.totals.hasScores }]));
+  } else if (sections.performance || sections.learnerTable) {
     let rows = null;
     try { rows = await fetchCohortRows(cohort.number); } catch (e) {
       logger.warn('report.sheet_unavailable', { cohort: cohort.number, message: e.message });
@@ -74,7 +78,7 @@ async function gatherReportData(cohortId, sections, now = new Date()) {
         const t = scored.filter((l) => l.stack === stack).map((l) => perf.get(l.id).total);
         return { stack, learners: active.filter((l) => l.stack === stack).length, scored: t.length, mean: mean(t), distribution: distribution(t) };
       }),
-      noteSheet: 'Totals combine the grading sheet with grades published in the platform and quiz scores.',
+      noteSheet: cohort.grading_source === 'platform' ? 'Totals are calculated by the platform from recorded attendance, published grades, quiz scores and entered bonus and capstone scores.' : 'Totals combine the grading sheet with grades published in the platform and quiz scores.',
     };
   }
 

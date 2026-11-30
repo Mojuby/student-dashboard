@@ -38,6 +38,8 @@ describe('attendance, reports and extensions', { skip }, () => {
     ok(await admin.post('/api/auth/admin/login', { email: 'admin@example.test', password: PW }));
     const c = await admin.post('/api/admin/cohorts', { number: 21, week1ClassDate: '2026-10-03', stackIds: [pm, da] }); ok(c, 201);
     cohortId = c.body.cohort.id;
+    await h.db.query(`update cohorts set grading_source = 'sheet' where id = $1`, [cohortId]); // this test exercises the grading-sheet path
+
     await addLearner('p1', 'Zainab Alpha', pm); await addLearner('p2', 'Bola Bravo', pm); await addLearner('p3', 'Chidi Charlie', pm);
     await addLearner('d1', 'Dayo Delta', da); await addLearner('d2', 'Efe Echo', da); await addLearner('w1', 'Withdrawn Person', da, 'withdrawn');
   });

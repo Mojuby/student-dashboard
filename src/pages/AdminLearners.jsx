@@ -26,7 +26,7 @@ export default function AdminLearners() {
     setErr(''); setNote('');
     try {
       const r = await api(`/admin/cohorts/${cohortId}/capstone-qualification/sync`, { method: 'POST' });
-      setNote(`Capstone qualification updated from the sheet: ${r.qualified} qualified, ${r.notQualified} not qualified, ${r.unknown} not yet confirmed.`); await reload();
+      setNote(`Capstone qualification updated: ${r.qualified} qualified, ${r.notQualified} not qualified, ${r.unknown} not yet confirmed.`); await reload();
     } catch (e) { setErr(e.message); }
   }
 
@@ -48,7 +48,7 @@ export default function AdminLearners() {
       <Banner error={error || err} message={note} />
       <div className="flex flex-wrap gap-2">
         <CohortPicker cohorts={cohorts} value={cohortId} onChange={setCohortId} />
-        <button onClick={syncSheet} className="rounded-lg border border-brand-line bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50">Sync capstone qualification from the sheet</button>
+        <button onClick={syncSheet} className="rounded-lg border border-brand-line bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50">Recalculate capstone qualification</button>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name or email" className="px-3 py-2 border border-brand-line rounded-lg" />
         <select value={stack} onChange={(e) => setStack(e.target.value)} className="px-3 py-2 border border-brand-line rounded-lg"><option value="">All stacks</option>{stacks.map((s) => <option key={s}>{s}</option>)}</select>
         <select value={risk} onChange={(e) => setRisk(e.target.value)} className="px-3 py-2 border border-brand-line rounded-lg">
@@ -61,7 +61,7 @@ export default function AdminLearners() {
           <h2 className="font-heading text-lg font-bold text-brand-navy mb-2">{name} <span className="text-sm text-brand-body font-normal">({list.length})</span></h2>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead><tr className="text-left text-brand-body"><th className="py-1">Name</th><th>Email</th><th>Assessments</th><th>Latest score</th><th>Progress</th><th>Capstone</th><th>Status</th></tr></thead>
+              <thead><tr className="text-left text-brand-body"><th className="py-1">Name</th><th>Email</th><th>Assessments</th><th>Latest score</th><th>Progress</th><th>Capstone</th><th>Total</th><th>Grade</th><th>Status</th></tr></thead>
               <tbody>
                 {list.map((l) => (
                   <tr key={l.id} onClick={() => open(l.id)} className="border-t border-brand-border cursor-pointer hover:bg-slate-50">
@@ -71,6 +71,7 @@ export default function AdminLearners() {
                     <td>{l.latestScore ? `W${l.latestScore.week}: ${l.latestScore.score}/${l.latestScore.max}` : '—'}</td>
                     <td>{l.completionPct}%</td>
                     <td>{qualLabel(l.capstoneQualified)}</td>
+                    <td>{l.total != null ? `${l.total}%` : '—'}</td><td className="font-semibold">{l.grade ?? '—'}</td>
                     <td>{l.riskStatus === 'at_risk' ? <strong className="text-amber-800">At risk ({l.riskCount})</strong> : 'On track'}{l.potentiallyDisengaged ? ' · Possibly disengaged' : ''}</td>
                   </tr>
                 ))}

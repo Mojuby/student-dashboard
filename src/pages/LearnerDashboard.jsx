@@ -10,6 +10,7 @@ import FeedbackWidget from '../components/FeedbackWidget';
 
 // A score that has not been recorded is shown as a dash. It is never shown as 0.
 const pct = (v) => (v == null ? '—' : `${v}%`);
+const ATT_LABEL = { present: 'Present', late: 'Late', excused: 'Excused', absent: 'Absent' };
 const card = 'bg-white rounded-2xl shadow-lg p-6 mb-6';
 
 function Orientation({ data, onChange }) {
@@ -67,6 +68,7 @@ function Grades({ d }) {
           <div>
             <p className={`font-bold text-lg ${d.qualifiedForCapstone ? 'text-green-800' : 'text-amber-800'}`}>{d.qualifiedForCapstone ? 'Qualified for Capstone' : 'Not Yet Qualified for Capstone'}</p>
             <p className={`text-sm ${d.qualifiedForCapstone ? 'text-green-700' : 'text-amber-700'}`}>{d.qualifiedForCapstone ? 'You are eligible to proceed with the capstone project' : 'Continue working to meet the requirements'}</p>
+            {d.qualificationPoints !== undefined && <p className="mt-1 text-xs text-gray-600">Points toward qualification: {d.qualificationPoints} of {d.qualificationThreshold} needed (attendance weeks 1 to 5, assessments weeks 1 to 4 and soft skill).</p>}
           </div>
         </div>
       )}
@@ -76,7 +78,7 @@ function Grades({ d }) {
         <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-4">
           {Object.entries(d.attendance).map(([key, v], i) => (
             <div key={key} className="bg-white p-4 rounded-lg border-2 border-gray-100">
-              <p className="text-sm text-gray-600 font-medium">Week {i + 1}</p><p className="text-3xl font-bold text-[#0A3DA8]">{pct(v)}</p><p className="text-xs text-gray-500">of 5%</p>
+              <p className="text-sm text-gray-600 font-medium">Week {i + 1}</p><p className="text-3xl font-bold text-[#0A3DA8]">{pct(v)}</p><p className="text-xs text-gray-500">of 5%{d.attendanceStatus?.[key] ? ` · ${ATT_LABEL[d.attendanceStatus[key]]}` : ''}</p>
             </div>
           ))}
         </div>
@@ -154,6 +156,50 @@ export default function LearnerDashboard() {
               <h1 className="text-2xl md:text-3xl font-bold text-[#111827] mb-1">FUSE Varsity {overview.cohort.name}</h1>
               <p className="text-gray-600">Welcome back, <span className="font-semibold text-[#0A3DA8]">{overview.learner.name}</span> · {overview.stack}</p>
             </div>
+          </div>
+        </div>
+
+
+        {/* Assigned capstone group */}
+        <div className={`${card} border border-indigo-100`}>
+          <div className="flex flex-wrap justify-between items-start gap-3">
+            <div>
+              <p className="text-sm text-gray-500 font-medium mb-1">
+                Your Capstone Group
+              </p>
+
+              {overview.group ? (
+                <>
+                  <h2 className="text-2xl font-bold text-[#0A3DA8]">
+                    {overview.group.name}
+                  </h2>
+                  <p className="text-sm text-gray-600 mt-2">
+                    You have been assigned to this group for your capstone project.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <h2 className="text-lg font-semibold text-gray-800">
+                    No group assigned yet
+                  </h2>
+                  <p className="text-sm text-gray-600 mt-1">
+                    Your capstone group assignment will appear here once the
+                    FUSE Varsity team assigns you to a group.
+                  </p>
+                </>
+              )}
+            </div>
+
+            {overview.group?.whatsappUrl && (
+              <a
+                href={overview.group.whatsappUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center justify-center rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700"
+              >
+                Join WhatsApp Group
+              </a>
+            )}
           </div>
         </div>
 

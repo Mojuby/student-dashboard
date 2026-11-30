@@ -113,6 +113,8 @@ describe('FUSE platform: onboarding, cohorts, grading, security', { skip }, () =
       assert.equal((await admin.post('/api/admin/cohorts', { number: 10, week1ClassDate: '2026-11-09' })).status, 400, 'a Monday is not a class day');
       const r = await admin.post('/api/admin/cohorts', { number: 10, week1ClassDate: '2026-11-07' });
       ok(r, 201); cohort10 = r.body.cohort;
+      await h.db.query(`update cohorts set grading_source = 'sheet' where id = $1`, [cohort10.id]); // this test exercises the grading-sheet path
+
       assert.equal(cohort10.status, 'upcoming');
       assert.equal((await admin.post('/api/admin/cohorts', { number: 10, week1ClassDate: '2026-11-07' })).status, 409, 'duplicate cohort number');
     });
