@@ -13,7 +13,6 @@ const { getOrientation, completeOrientationItem } = require('../services/onboard
 const storage = require('../services/storage');
 const { loadCohortGrades } = require('../services/platformGrades');
 const { safeSync } = require('../services/qualification');
-const { notifySubmitted } = require('../services/assessmentNotify');
 
 const withCode = (err, code) => Object.assign(err, { errorCode: code });
 
@@ -82,7 +81,7 @@ router.get('/overview', wrap(async (req, res) => {
   if (!me) throw httpError(404, 'Your enrolment could not be found.');
   const now = new Date();
 
-  const [ev, grp, ann, orientation, enrol, detail, peers, files, resources] = await Promise.all([
+  const [ev, grp, ann, orientation, enrol, detail, files, resources] = await Promise.all([
     query(
       `select e.id, e.title, e.description, e.event_type, e.starts_at, e.ends_at, e.link_url from events e
        where e.cohort_id = $1 and e.is_active and (e.stack_id is null or e.stack_id = $2) and ${eventAudience('$3')}
@@ -94,14 +93,6 @@ router.get('/overview', wrap(async (req, res) => {
     getOrientation(l.id),
     query(`select count(*)::int as n from learners where profile_id = $1 and status <> 'withdrawn'`, [req.user.id]),
     query('select id, instructions from assessments where cohort_id = $1', [l.cohort_id]),
-    // Peer review: this learner's partner (name only), the partner's own document, and this learner's own document.
-    query(
-      `select pp.assessment_id, pl.full_name as partner_name, pd.url as partner_doc_url, md.url as my_doc_url, sub.tagged_confirmed
-       from peer_pairs pp join learners pl on pl.id = pp.partner_id
-       left join peer_documents pd on pd.assessment_id = pp.assessment_id and pd.learner_id = pp.partner_id
-       left join peer_documents md on md.assessment_id = pp.assessment_id and md.learner_id = pp.reviewer_id
-       left join submissions sub on sub.assessment_id = pp.assessment_id and sub.learner_id = pp.reviewer_id
-       where pp.reviewer_id = $1`, [l.id]),
     query(
       `select f.id, f.assessment_id, f.file_name, f.size_bytes from assessment_files f join assessments a on a.id = f.assessment_id
        where a.cohort_id = $1 order by f.created_at`, [l.cohort_id]),
@@ -110,7 +101,6 @@ router.get('/overview', wrap(async (req, res) => {
        where a.cohort_id = $1 order by r.position, r.created_at`, [l.cohort_id]),
   ]);
   const instructions = new Map(detail.rows.map((r) => [r.id, r.instructions]));
-  const peerBy = new Map(peers.rows.map((r) => [r.assessment_id, r]));
   const resBy = new Map();
   for (const r of resources.rows) resBy.set(r.assessment_id, [...(resBy.get(r.assessment_id) || []), { id: r.id, title: r.title, url: r.url, note: r.note }]);
   const filesBy = new Map();
@@ -141,13 +131,6 @@ router.get('/overview', wrap(async (req, res) => {
       files: new Date(c.opensAt) > now ? [] : (filesBy.get(c.assessmentId) || []),
       resources: resBy.get(c.assessmentId) || [], // study material is visible as soon as the assessment is listed
       submission: c.url ? { url: c.url, submittedAt: c.submittedAt } : null,
-      // Peer review only. paired=false until a facilitator pairs this learner; the partner's document appears once they add it.
-      peer: c.kind !== 'peer_review' ? null : (() => {
-        const pr = peerBy.get(c.assessmentId);
-        return pr
-          ? { paired: true, partnerName: pr.partner_name, partnerDocUrl: pr.partner_doc_url || null, myDocUrl: pr.my_doc_url || null, tagged: !!pr.tagged_confirmed }
-          : { paired: false, partnerName: null, partnerDocUrl: null, myDocUrl: null, tagged: false };
-      })(),
       editedAfterGrade: c.resubmitted,
       score: c.score, feedback: c.feedback, // null until a facilitator publishes: never a fake zero
     })),
@@ -190,31 +173,21 @@ router.post('/orientation/:key', wrap(async (req, res) => {
 // published. Editing after grading is recorded so the facilitator sees it needs another look.
 router.put('/assessments/:id/submission', wrap(async (req, res) => {
   const id = uuid(req.params.id);
-  const p = z.object({ url: z.string().max(2048), tagged: z.boolean().optional() }).safeParse(req.body);
+  const p = z.object({ url: z.string().max(2048) }).safeParse(req.body);
   const url = p.success ? normalizeDocUrl(p.data.url) : null;
     if (!url) throw httpError(400, 'Enter a valid Google link: Docs, Sheets, Slides, Forms or a Drive file or folder (it must start with https://).');
   const l = await getLearner(req.user.id);
-
-  // Peer review: the learner must have a partner, and must confirm they tagged their contributions in the partner's document.
-  const { rows: [kindRow] } = await query(`select a.kind from assessments a where a.id = $1 and ${applicable('$2', '$3')}`, [id, l.cohort_id, l.stack_id]);
-  const tagged = kindRow?.kind === 'peer_review' ? p.data.tagged === true : false;
-  if (kindRow?.kind === 'peer_review') {
-    const { rowCount } = await query('select 1 from peer_pairs where assessment_id = $1 and reviewer_id = $2', [id, l.id]);
-    if (!rowCount) throw httpError(409, 'You have not been paired with a partner yet. Your facilitator will pair you.');
-    if (!tagged) throw httpError(400, 'Confirm that you tagged your facilitator on each of your contributions in your partner\'s document.');
-  }
 
   // The deadline rule lives in the WHERE clause, so a manipulated frontend or direct API call cannot bypass it.
   // The assessment must belong to the learner's own cohort and apply to their stack.
   const saved = await tx(async (c) => {
     const { rows: [row] } = await c.query(
-      `insert into submissions (assessment_id, learner_id, url, tagged_confirmed)
-       select a.id, $2::uuid, $3::text, $6::boolean from assessments a
-       where a.id = $1::uuid and a.kind in ('assignment', 'peer_review') and ${applicable('$4', '$5')}
+      `insert into submissions (assessment_id, learner_id, url)
+       select a.id, $2::uuid, $3::text from assessments a
+       where a.id = $1::uuid and a.kind = 'assignment' and ${applicable('$4', '$5')}
          and now() >= a.opens_at and now() <= ${extendedDue('$2')}
-       on conflict (assessment_id, learner_id) do update set url = excluded.url, tagged_confirmed = excluded.tagged_confirmed, updated_at = now()
-       returning id, submitted_at, (xmax = 0) as inserted,
-         exists (select 1 from grades g where g.submission_id = submissions.id) as was_graded`, [id, l.id, url, l.cohort_id, l.stack_id, tagged]);
+       on conflict (assessment_id, learner_id) do update set url = excluded.url, updated_at = now()
+       returning id, submitted_at`, [id, l.id, url, l.cohort_id, l.stack_id]);
     if (row) await c.query('insert into submission_revisions (submission_id, url) values ($1,$2)', [row.id, url]);
     return row;
   });
@@ -229,30 +202,7 @@ router.put('/assessments/:id/submission', wrap(async (req, res) => {
     if (w === 'locked' || w === 'disabled') throw httpError(403, 'This assessment has not opened yet.');
     throw httpError(403, 'The deadline for this assessment has passed.');
   }
-  // Tell the facilitators: on the first submission, and once more if the learner edits after it was graded. Never blocks the response.
-  if (saved.inserted) await notifySubmitted(saved.id);
-  else if (saved.was_graded) await notifySubmitted(saved.id, { resubmitted: true });
   res.json({ ok: true, submittedAt: saved.submitted_at });
-}));
-
-// ---------------------------------------------------------------- peer review
-// The learner's own project document for a peer review (the one their partner edits). Editable until the deadline.
-router.put('/assessments/:id/peer-document', wrap(async (req, res) => {
-  const id = uuid(req.params.id);
-  const p = z.object({ url: z.string().max(2048) }).safeParse(req.body);
-  const url = p.success ? normalizeDocUrl(p.data.url) : null;
-  if (!url) throw httpError(400, 'Enter a valid Google link: Docs, Sheets, Slides, Forms or a Drive file or folder (it must start with https://).');
-  const l = await getLearner(req.user.id);
-  const { rows: [a] } = await query(
-    `select a.kind, a.opens_at, ${extendedDue('$3')} as due_at from assessments a where a.id = $1 and ${applicable('$2', '$4')}`,
-    [id, l.cohort_id, l.id, l.stack_id]);
-  if (!a || a.kind !== 'peer_review') throw httpError(404, 'Peer review not found');
-  if (new Date() < new Date(a.opens_at)) throw httpError(403, 'This assessment has not opened yet.');
-  if (new Date() > new Date(a.due_at)) throw httpError(403, 'The deadline for this assessment has passed.');
-  await query(
-    `insert into peer_documents (assessment_id, learner_id, url) values ($1,$2,$3)
-     on conflict (assessment_id, learner_id) do update set url = excluded.url, updated_at = now()`, [id, l.id, url]);
-  res.json({ ok: true });
 }));
 
 // ---------------------------------------------------------------- quizzes

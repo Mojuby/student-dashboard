@@ -53,44 +53,6 @@ function Quiz({ a, onDone }) {
   );
 }
 
-// Peer review: who the learner is reviewing, their partner's document, and the learner's own document for their partner to edit.
-function PeerPanel({ a, canEdit, onSaved }) {
-  const p = a.peer;
-  const [doc, setDoc] = useState(p?.myDocUrl || '');
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState('');
-  const [err, setErr] = useState('');
-  async function saveDoc(e) {
-    e.preventDefault();
-    if (busy) return;
-    setBusy(true); setErr(''); setMsg('');
-    try { await api(`/learner/assessments/${a.id}/peer-document`, { method: 'PUT', body: { url: doc.trim() } }); setMsg('Your document link is saved. Your partner can now open it.'); onSaved(); } catch (e2) { setErr(e2.message); } finally { setBusy(false); }
-  }
-  if (!p?.paired) return <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Your facilitator has not paired you with a partner yet. This page updates once they do.</p>;
-  return (
-    <div className="mt-3 space-y-3 rounded-lg border border-brand-border p-3 text-sm">
-      <p><span className="font-semibold text-brand-navy">Your partner:</span> {p.partnerName}</p>
-      <ol className="list-decimal space-y-1 pl-5 text-brand-body">
-        <li>Add the link to your own project document below, so your partner can edit and proofread it.</li>
-        <li>{p.partnerDocUrl ? <>Open <a href={p.partnerDocUrl} target="_blank" rel="noreferrer noopener" className="text-brand-blue underline">{p.partnerName}&apos;s document</a>, then edit and proofread it.</> : <>Wait for {p.partnerName} to add their document link. It appears here.</>}</li>
-        <li>Tag your facilitator on each of your contributions (add a comment and mention them).</li>
-        <li>Paste the link to your partner&apos;s document in the submission field below and tick the box to confirm you tagged your work.</li>
-      </ol>
-      {canEdit ? (
-        <form onSubmit={saveDoc} className="space-y-2 border-t border-brand-border pt-3">
-          <label className="block font-semibold text-brand-navy">Link to your own project document
-            <input value={doc} onChange={(e) => setDoc(e.target.value)} placeholder="https://docs.google.com/document/d/…" className="mt-1 w-full rounded-lg border border-brand-line bg-white px-3 py-2 font-normal" />
-          </label>
-          <p className="text-xs text-brand-body">Set sharing so anyone with the link can comment, otherwise your partner cannot edit it.</p>
-          <button className="rounded-lg bg-brand-blue px-4 py-2 font-semibold text-white hover:bg-brand-navy disabled:opacity-50" disabled={busy || !doc.trim()}>{busy ? 'Saving…' : p.myDocUrl ? 'Update my document link' : 'Save my document link'}</button>
-        </form>
-      ) : p.myDocUrl && <p className="border-t border-brand-border pt-3">Your document: <a href={p.myDocUrl} target="_blank" rel="noreferrer noopener" className="text-brand-blue underline break-anywhere">open</a></p>}
-      {msg && <p role="status" className="text-green-700">{msg}</p>}
-      {err && <p role="alert" className="text-red-700">{err}</p>}
-    </div>
-  );
-}
-
 function AssessmentCard({ a, tz, onSaved }) {
   // Keep what the learner typed if their session expires mid-edit.
   const draftKey = `fv.draft.${a.id}`;
@@ -99,11 +61,10 @@ function AssessmentCard({ a, tz, onSaved }) {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [quizOpen, setQuizOpen] = useState(false);
-  const [tagged, setTagged] = useState(!!a.peer?.tagged);
   const now = new Date();
   const opened = new Date(a.opensAt) <= now;
   const beforeDeadline = new Date(a.dueAt) > now;
-  const canEdit = opened && beforeDeadline && (a.kind === 'assignment' || a.kind === 'peer_review');
+  const canEdit = opened && beforeDeadline && a.kind === 'assignment';
   const hasGrade = a.status === 'graded' && a.score != null;
 
   async function save(e) {
@@ -111,7 +72,7 @@ function AssessmentCard({ a, tz, onSaved }) {
     if (busy) return;
     setBusy(true); setErr(''); setMsg('');
     try {
-      await api(`/learner/assessments/${a.id}/submission`, { method: 'PUT', body: { url: url.trim(), ...(a.kind === 'peer_review' ? { tagged } : {}) } });
+      await api(`/learner/assessments/${a.id}/submission`, { method: 'PUT', body: { url: url.trim() } });
       sessionStorage.removeItem(draftKey);
       setMsg('Link saved.');
       onSaved();
@@ -127,7 +88,7 @@ function AssessmentCard({ a, tz, onSaved }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 className="font-heading text-lg font-bold text-brand-navy">Week {a.weekNumber}{a.title ? `: ${a.title}` : ''}</h2>
-          <p className="text-sm text-brand-body">{a.kind === 'quiz' ? 'Quiz' : a.kind === 'peer_review' ? 'Peer review' : 'Assignment'} · out of {a.maxScore} · opens {fmt(a.opensAt, tz)} · due {fmt(a.dueAt, tz)}</p>
+          <p className="text-sm text-brand-body">{a.kind === 'quiz' ? 'Quiz' : 'Assignment'} · out of {a.maxScore} · opens {fmt(a.opensAt, tz)} · due {fmt(a.dueAt, tz)}</p>
         </div>
         <StatusBadge status={a.status} />
       </div>
@@ -151,25 +112,17 @@ function AssessmentCard({ a, tz, onSaved }) {
         </div>
       )}
 
-      {a.kind === 'peer_review' && opened && <PeerPanel a={a} canEdit={canEdit} onSaved={onSaved} />}
-
-      {(a.kind === 'assignment' || (a.kind === 'peer_review' && a.peer?.paired)) && opened && (
+      {a.kind === 'assignment' && opened && (
         canEdit ? (
           <form onSubmit={save} className="mt-3 space-y-2">
-            <div className={`rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900 ${a.kind === 'peer_review' ? 'hidden' : ''}`}>
+            <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
               <p className="font-semibold">Do you have more than one link to submit?</p>
               <p className="mt-1">Put all of your work together in one Google Drive folder, then paste the link to that Drive folder in the field below. Make sure sharing is set so your facilitator can open it.</p>
             </div>
-            <label className="block text-sm font-semibold text-brand-navy">{a.kind === 'peer_review' ? "Link to your partner's document (the one you edited)" : 'Your Google link (Docs, Sheets, Slides, Forms or Drive)'}              <input value={url} onChange={(e) => { setUrl(e.target.value); sessionStorage.setItem(draftKey, e.target.value); }} placeholder="https://docs.google.com/… or https://drive.google.com/…" className={`${input} mt-1 font-normal`} required />
+            <label className="block text-sm font-semibold text-brand-navy">Your Google link (Docs, Sheets, Slides, Forms or Drive)              <input value={url} onChange={(e) => { setUrl(e.target.value); sessionStorage.setItem(draftKey, e.target.value); }} placeholder="https://docs.google.com/… or https://drive.google.com/…" className={`${input} mt-1 font-normal`} required />
             </label>
             {hasGrade && <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm text-amber-900">This has already been graded. You can still change it until the deadline, and your facilitator will be able to see that you did.</p>}
-            {a.kind === 'peer_review' && (
-              <label className="flex items-start gap-2 text-sm text-brand-navy">
-                <input type="checkbox" checked={tagged} onChange={(e) => setTagged(e.target.checked)} className="mt-1" />
-                <span>I tagged my facilitator on every one of my contributions in my partner&apos;s document.</span>
-              </label>
-            )}
-            <button className={btn} disabled={busy || !url.trim() || (a.kind === 'peer_review' && !tagged)}>{busy ? 'Saving…' : a.submission ? 'Update link' : 'Submit link'}</button>
+            <button className={btn} disabled={busy || !url.trim()}>{busy ? 'Saving…' : a.submission ? 'Update link' : 'Submit link'}</button>
             <p className="text-xs text-brand-body">Any Google Docs, Sheets, Slides, Forms or Drive file or folder link works (a PowerPoint or PDF uploaded to Drive too). Make sure sharing is set so your facilitator can open it. You can change your link any time before {fmt(a.dueAt, tz)}.</p>
           </form>
         ) : (
@@ -186,7 +139,7 @@ function AssessmentCard({ a, tz, onSaved }) {
 
       {a.editedAfterGrade && <p className="mt-3 text-sm text-amber-800">You changed this after it was graded. Your facilitator will take another look.</p>}
       {a.status !== 'graded' && a.gradeState === 'awaiting_grade' && a.submission && <p className="mt-3 text-sm text-brand-body">Submitted. Your grade and feedback will appear here once your facilitator publishes them.</p>}
-      {hasGrade && a.kind !== 'quiz' && (
+      {hasGrade && a.kind === 'assignment' && (
         <div className="mt-3 rounded-lg border border-green-200 bg-green-50 p-3 text-sm">
           <p className="font-semibold text-green-900">Score: {a.score} / {a.maxScore}</p>
           {a.feedback && <p className="mt-1 max-h-96 overflow-y-auto whitespace-pre-wrap text-green-900 break-anywhere">{a.feedback}</p>}

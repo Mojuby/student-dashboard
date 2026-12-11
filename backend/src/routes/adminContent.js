@@ -31,7 +31,7 @@ router.get('/cohort-stacks', wrap(async (req, res) => {
 const createSchema = z.object({
   weekNumber: z.number().int().min(1).max(6),
   stackId: z.string().uuid().nullable().optional(),
-  kind: z.enum(['assignment', 'quiz', 'peer_review']),
+  kind: z.enum(['assignment', 'quiz']),
   title: z.string().trim().min(2).max(120),
   maxScore: z.number().positive().max(1000),
   opensAtLocal: z.string(),

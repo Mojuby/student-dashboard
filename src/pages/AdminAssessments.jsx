@@ -266,7 +266,7 @@ function Manage({ a, run, reload }) {
           <textarea value={v.instructions} onChange={(e) => setV({ ...v, instructions: e.target.value })} rows={5} maxLength={10000} className={`${input} mt-1 font-normal`} placeholder="What should learners do? What does a good submission look like?" /></label>
         <div className="md:col-span-3"><button className={btn}>Save details</button>{a.hasWork && <span className="ml-3 text-xs text-brand-body">The maximum score is locked because learners have submitted work.</span>}</div>
       </form>
-      {a.kind !== 'quiz' ? <FilesPanel assessmentId={a.id} onChanged={reload} /> : <QuizBuilder assessmentId={a.id} onChanged={reload} />}
+      {a.kind === 'assignment' ? <FilesPanel assessmentId={a.id} onChanged={reload} /> : <QuizBuilder assessmentId={a.id} onChanged={reload} />}
       <ResourcesPanel assessmentId={a.id} onChanged={reload} />
     </div>
   );
@@ -300,7 +300,7 @@ export default function AdminAssessments() {
       weekNumber: Number(f.week), stackId: f.stackId || null, kind: f.kind, title: f.title, maxScore: Number(f.maxScore),
       opensAtLocal: f.opens, dueAtLocal: f.due, instructions: f.instructions || null,
       resources: newRes.filter((x) => x.title.trim() || x.url.trim()).map((x) => ({ title: x.title, url: x.url, note: x.note || null })) } }),
-    f.kind === 'quiz' ? 'Quiz created. Open it below to add the questions.' : f.kind === 'peer_review' ? 'Peer review created. Open it below to add instructions. Facilitators set the pairs from their Grading tab.' : 'Assessment created. Open it below to add instructions and files.');
+    f.kind === 'quiz' ? 'Quiz created. Open it below to add the questions.' : 'Assessment created. Open it below to add instructions and files.');
     if (r) { form.reset(); setKind('assignment'); setNewRes([]); setOpen(r.id); }
   }
   async function remove(a) {
@@ -323,7 +323,7 @@ export default function AdminAssessments() {
         <form onSubmit={create} className="grid gap-3 md:grid-cols-3">
           <label className="text-sm font-semibold">Week<select name="week" className={`${input} mt-1 font-normal`} defaultValue="1">{[1, 2, 3, 4, 5, 6].map((w) => <option key={w} value={w}>Week {w}</option>)}</select></label>
           <label className="text-sm font-semibold">For<select name="stackId" className={`${input} mt-1 font-normal`} defaultValue=""><option value="">All stacks</option>{stacks.map((s) => <option key={s.id} value={s.id}>{s.name} only</option>)}</select></label>
-          <label className="text-sm font-semibold">Type<select name="kind" value={kind} onChange={(e) => setKind(e.target.value)} className={`${input} mt-1 font-normal`}><option value="assignment">Assignment (learners submit a link)</option><option value="quiz">Quiz (auto-graded)</option><option value="peer_review">Peer review (learners edit a partner&apos;s document)</option></select></label>
+          <label className="text-sm font-semibold">Type<select name="kind" value={kind} onChange={(e) => setKind(e.target.value)} className={`${input} mt-1 font-normal`}><option value="assignment">Assignment (learners submit a link)</option><option value="quiz">Quiz (auto-graded)</option></select></label>
           <label className="text-sm font-semibold md:col-span-2">Title<input name="title" className={`${input} mt-1 font-normal`} required maxLength={120} placeholder={kind === 'quiz' ? 'e.g. Week 2 Product Discovery Quiz' : 'e.g. Week 2 Case Study'} /></label>
           <label className="text-sm font-semibold">Maximum score<input name="maxScore" type="number" min="1" step="0.5" defaultValue="10" className={`${input} mt-1 font-normal`} required /></label>
           <label className="text-sm font-semibold">Opens<input name="opens" type="datetime-local" className={`${input} mt-1 font-normal`} required /></label>
@@ -344,7 +344,7 @@ export default function AdminAssessments() {
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <p className="font-semibold text-brand-navy">{a.title}{!a.isEnabled ? ' (disabled)' : ''}</p>
-                  <p className="text-sm text-brand-body">{a.kind === 'quiz' ? 'Quiz' : a.kind === 'peer_review' ? 'Peer review' : 'Assignment'} · {a.stack ? `${a.stack} only` : 'All stacks'} · out of {a.maxScore} · opens {fmt(a.opensAt, data.timezone)} · due {fmt(a.dueAt, data.timezone)}</p>
+                  <p className="text-sm text-brand-body">{a.kind === 'quiz' ? 'Quiz' : 'Assignment'} · {a.stack ? `${a.stack} only` : 'All stacks'} · out of {a.maxScore} · opens {fmt(a.opensAt, data.timezone)} · due {fmt(a.dueAt, data.timezone)}</p>
                   <p className="text-xs text-brand-body">{a.kind === 'quiz' ? `${a.questionCount} question(s)` : `${a.fileCount} file(s)`}{` · ${a.resourceCount ?? 0} resource(s)`}{a.instructions ? ' · has instructions' : ' · no instructions yet'}{a.hasWork ? ' · learners have started' : ''}</p>
                 </div>
                 <div className="flex gap-2">
