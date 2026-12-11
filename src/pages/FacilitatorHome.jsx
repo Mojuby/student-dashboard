@@ -44,7 +44,7 @@ function Learners({ cohortId }) {
   );
 }
 
-function GradeRow({ sub, max, cohortId, onSaved }) {
+function GradeRow({ sub, max, cohortId, onSaved, kind }) {
   const [score, setScore] = useState(sub.grade ? String(sub.grade.score) : '');
   const [feedback, setFeedback] = useState(sub.grade?.feedback || '');
   const words = feedback.trim() ? feedback.trim().split(/\s+/).length : 0;  
@@ -58,8 +58,8 @@ function GradeRow({ sub, max, cohortId, onSaved }) {
     setErr(''); setState('');
     const n = Number(score);
     if (score === '' || !Number.isFinite(n) || n < 0 || n > max) { setErr(`Enter a score from 0 to ${max}.`); return; }
+    if (words > 5000) { setErr('Feedback can be at most 5,000 words. Please shorten it.'); return; }
     setBusy(true);
-    if (words > 5000) { setErr('Feedback can be at most 5,000 words. Please shorten it.'); return; }    
     try {
       const r = await api(`/facilitator/submissions/${sub.submissionId}/grade`, { method: 'PUT', body: { score: n, feedback: feedback.trim() || null, publish } });
       setState(r.grade.published ? 'Saved and published ✓' : 'Saved as draft ✓');
@@ -71,7 +71,16 @@ function GradeRow({ sub, max, cohortId, onSaved }) {
     <tr className="border-t border-brand-border align-top">
       <td className="py-2"><span className="font-semibold">{sub.name}</span><span className="block text-xs text-brand-body">{sub.stack}</span></td>
       <td className="text-xs">
-        {sub.url ? <><a className="text-brand-blue underline break-all" href={sub.url} target="_blank" rel="noreferrer">Open submission</a><span className="block text-brand-body">{fmt(sub.submittedAt)}</span></> : '—'}
+        {kind === 'peer_review' && (
+          <div className="mb-2 space-y-0.5 text-brand-body">
+            {sub.peer?.paired ? <>
+              <p>Reviewed: <span className="font-semibold text-brand-navy">{sub.peer.partnerName}</span></p>
+              {sub.peer.partnerDocUrl ? <a className="block text-brand-blue underline break-all" href={sub.peer.partnerDocUrl} target="_blank" rel="noreferrer">Partner&apos;s original document</a> : <p className="text-amber-800">Partner has not added their document</p>}
+              {sub.submissionId && <p className={sub.peer.tagged ? 'text-green-800' : 'text-amber-800'}>{sub.peer.tagged ? 'Confirmed tagging you' : 'Did not confirm tagging'}</p>}
+            </> : <p className="text-amber-800">Not paired yet</p>}
+          </div>
+        )}
+        {sub.url ? <><a className="text-brand-blue underline break-all" href={sub.url} target="_blank" rel="noreferrer">{kind === 'peer_review' ? 'Open the edited document (look for comments tagging you)' : 'Open submission'}</a><span className="block text-brand-body">{fmt(sub.submittedAt)}</span>{sub.resubmitted && <span className="block font-semibold text-amber-800">Edited after grading</span>}</> : '—'}
       </td>
       <td>
         {sub.submissionId ? (
@@ -87,6 +96,63 @@ function GradeRow({ sub, max, cohortId, onSaved }) {
       </td>
       <td className="text-sm">{status}</td>
     </tr>
+  );
+}
+
+// Peer review pairs: each learner reviews one partner in their own stack. Suggestions pair stronger with weaker learners and
+// nothing is saved until the facilitator confirms. A learner who has submitted keeps their partner.
+function PairsPanel({ cohortId, assessmentId, onSaved }) {
+  const [data, setData] = useState(null);
+  const [map, setMap] = useState({});
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const q = `cohortId=${cohortId}`;
+  useEffect(() => {
+    api(`/facilitator/assessments/${assessmentId}/pairs?${q}`).then((r) => { setData(r); setMap(Object.fromEntries(r.pairs.map((p) => [p.reviewerId, p.partnerId]))); }).catch((e) => setErr(e.message));
+  }, [assessmentId, q]);
+  if (!data) return <Banner error={err} />;
+  const locked = new Set(data.pairs.filter((p) => p.locked).map((p) => p.reviewerId));
+  const reviewed = new Set(Object.values(map).filter(Boolean));
+  const unreviewed = data.learners.filter((l) => !reviewed.has(l.id));
+  async function suggest() {
+    setErr(''); setMsg('');
+    try {
+      const r = await api(`/facilitator/assessments/${assessmentId}/pairs/suggest?${q}`, { method: 'POST', body: {} });
+      setMap((cur) => { const next = { ...cur }; for (const p of r.pairs) if (!locked.has(p.reviewerId)) next[p.reviewerId] = p.partnerId; return next; });
+      setMsg(r.unpaired.length ? `${r.unpaired.length} learner(s) are alone in their stack and cannot be paired.` : 'Suggestion filled in. Check it, then save.');
+    } catch (e) { setErr(e.message); }
+  }
+  async function save() {
+    setErr(''); setMsg(''); setBusy(true);
+    try {
+      const pairs = Object.entries(map).filter(([, p]) => p).map(([reviewerId, partnerId]) => ({ reviewerId, partnerId }));
+      await api(`/facilitator/assessments/${assessmentId}/pairs?${q}`, { method: 'PUT', body: { pairs } });
+      setMsg('Pairs saved. Learners can now see their partner.'); onSaved();
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  }
+  return (
+    <div className="mb-4 rounded-lg border border-brand-border p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-semibold text-brand-navy">Pairs: who reviews whose document</p>
+        <div className="flex gap-2"><button className={btn} onClick={suggest}>Suggest balanced pairs</button><button className={btn} disabled={busy} onClick={save}>Save pairs</button></div>
+      </div>
+      <Banner error={err} message={msg} />
+      <ul className="mt-2 space-y-1 text-sm">
+        {data.learners.map((l) => (
+          <li key={l.id} className="flex flex-wrap items-center gap-2">
+            <span className="w-48 font-semibold">{l.name}</span><span className="text-brand-body">reviews</span>
+            <select aria-label={`Partner for ${l.name}`} disabled={locked.has(l.id)} value={map[l.id] || ''} onChange={(e) => setMap((cur) => ({ ...cur, [l.id]: e.target.value }))} className={sel}>
+              <option value="">Not paired</option>
+              {data.learners.filter((o) => o.id !== l.id && o.stackId === l.stackId).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+            </select>
+            {locked.has(l.id) && <span className="text-xs text-brand-body">submitted, partner locked</span>}
+          </li>
+        ))}
+      </ul>
+      {unreviewed.length > 0 && <p className="mt-2 text-xs text-amber-800">Nobody is reviewing: {unreviewed.map((l) => l.name).join(', ')}. Their document will not be edited unless you pair someone to them.</p>}
+      <p className="mt-2 text-xs text-brand-body">Partners must be in the same stack. Each learner reviews one partner.</p>
+    </div>
   );
 }
 
@@ -114,16 +180,17 @@ function Grading({ cohortId }) {
       <Banner error={err} message={msg} />
       <div className="flex flex-wrap items-center gap-3 mb-3">
         <select aria-label="Assessment" value={aid} onChange={(e) => { setAid(e.target.value); setData(null); setMsg(''); }} className={sel}>
-          {assessments.map((a) => <option key={a.id} value={a.id}>Week {a.weekNumber}: {a.title} (out of {a.maxScore})</option>)}
+          {assessments.map((a) => <option key={a.id} value={a.id}>Week {a.weekNumber}: {a.title}{a.kind === 'peer_review' ? ' · peer review' : ''} (out of {a.maxScore})</option>)}
         </select>
         {drafts > 0 && <button className={btn} onClick={publishAll}>Publish {drafts} saved grade(s)</button>}
         {data && <span className="text-sm text-brand-body">Due {fmt(data.assessment.dueAt)}</span>}
       </div>
+      {data?.assessment.kind === 'peer_review' && <PairsPanel key={aid} cohortId={cohortId} assessmentId={aid} onSaved={load} />}
       <p className="text-xs text-brand-body mb-2">Saved grades stay hidden from learners until you publish them. You can correct a grade at any time; every change is recorded.</p>
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead><tr className="text-left text-brand-body"><th className="py-1">Learner</th><th>Submission</th><th>Grade</th><th>Status</th></tr></thead>
-          <tbody>{data?.submissions.map((s) => <GradeRow key={`${aid}-${s.learnerId}`} sub={s} max={data.assessment.maxScore} cohortId={cohortId} onSaved={load} />)}</tbody>
+          <tbody>{data?.submissions.map((s) => <GradeRow key={`${aid}-${s.learnerId}`} sub={s} max={data.assessment.maxScore} cohortId={cohortId} onSaved={load} kind={data.assessment.kind} />)}</tbody>
         </table>
       </div>
       {data && data.submissions.length === 0 && <p className="text-sm text-brand-body py-3">No learners in your stacks for this cohort yet.</p>}
@@ -178,7 +245,7 @@ function AssessmentsView({ cohortId }) {
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="font-heading text-lg font-bold text-brand-navy">Week {a.weekNumber}: {a.title}</h3>
-              <p className="text-sm text-brand-body">{a.kind === 'quiz' ? 'Quiz' : 'Assignment'} · {a.stack ? `${a.stack} only` : 'All stacks'} · out of {a.maxScore} · opens {fmt(a.opensAt)} · due {fmt(a.dueAt)}</p>
+              <p className="text-sm text-brand-body">{a.kind === 'quiz' ? 'Quiz' : a.kind === 'peer_review' ? 'Peer review' : 'Assignment'} · {a.stack ? `${a.stack} only` : 'All stacks'} · out of {a.maxScore} · opens {fmt(a.opensAt)} · due {fmt(a.dueAt)}</p>
             </div>
             <button className="rounded-lg border border-brand-line bg-white px-3 py-1.5 text-sm font-semibold hover:bg-slate-50" onClick={() => { setAsking(asking === a.id ? '' : a.id); setText(''); setMsg(''); }}>Request a change</button>
           </div>
