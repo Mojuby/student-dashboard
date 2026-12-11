@@ -5,6 +5,8 @@ const { audit } = require('../lib/audit');
 const { wrap, httpError, uuid } = require('../lib/http');
 const { loadProgress } = require('../services/progress');
 const { safeSync } = require('../services/qualification');
+const { notifyGraded } = require('../services/assessmentNotify');
+const { suggestPairs, validatePairs } = require('../lib/peerPairs');
 
 // Facilitator scope = rows in facilitator_assignments (cohort + stack). Every read and write below is joined to it,
 // so changing a URL, query string or request body cannot reach a learner outside the assignment.
@@ -76,10 +78,14 @@ router.get('/submissions', wrap(async (req, res) => {
   const { rows } = await query(
     `select l.id as learner_id, l.full_name, s.name as stack, sub.id as submission_id, sub.url, sub.submitted_at,
             g.score, g.feedback, g.published_at, g.graded_at, (g.graded_at is not null and sub.updated_at > g.graded_at) as resubmitted,
-            qa.score as quiz_score, qa.submitted_at as quiz_at
+            qa.score as quiz_score, qa.submitted_at as quiz_at,
+            sub.tagged_confirmed, pl.full_name as partner_name, pd.url as partner_doc_url, (pp.id is not null) as paired
      from learners l join stacks s on s.id = l.stack_id
      join assessments a on a.id = $2
-     left join submissions sub on sub.assessment_id = a.id and sub.learner_id = l.id and a.kind = 'assignment'
+     left join submissions sub on sub.assessment_id = a.id and sub.learner_id = l.id and a.kind in ('assignment', 'peer_review')
+     left join peer_pairs pp on pp.assessment_id = a.id and pp.reviewer_id = l.id and a.kind = 'peer_review'
+     left join learners pl on pl.id = pp.partner_id
+     left join peer_documents pd on pd.assessment_id = a.id and pd.learner_id = pp.partner_id
      left join grades g on g.submission_id = sub.id
      left join quiz_attempts qa on qa.assessment_id = a.id and qa.learner_id = l.id and a.kind = 'quiz'
      where l.cohort_id = $1 and l.status <> 'withdrawn' and ($3::uuid is null or l.stack_id = $3)
@@ -94,6 +100,8 @@ router.get('/submissions', wrap(async (req, res) => {
       grade: r.score == null ? null : { score: Number(r.score), feedback: r.feedback, published: !!r.published_at, gradedAt: r.graded_at },
       resubmitted: !!r.resubmitted, // the learner edited after a grade was saved
       quiz: r.quiz_score == null ? null : { score: Number(r.quiz_score), submittedAt: r.quiz_at }, // auto-graded, read-only
+      // Peer review only: who this learner reviewed, the partner's own document, and whether they confirmed tagging.
+      peer: a.kind !== 'peer_review' ? null : { paired: !!r.paired, partnerName: r.partner_name || null, partnerDocUrl: r.partner_doc_url || null, tagged: !!r.tagged_confirmed },
     })),
   });
 }));
@@ -142,6 +150,7 @@ router.put('/submissions/:id/grade', wrap(async (req, res) => {
     return g;
   });
   await safeSync(t.cohort_id); // a published grade can change capstone qualification
+  if (saved.published_at) await notifyGraded([id]); // emails the learner once; never blocks or fails the save
   res.json({ ok: true, grade: { score: Number(saved.score), feedback: saved.feedback, published: !!saved.published_at } });
 }));
 
@@ -158,13 +167,81 @@ router.post('/assessments/:id/publish', wrap(async (req, res) => {
        from submissions sub join learners l on l.id = sub.learner_id
        where g.submission_id = sub.id and sub.assessment_id = $1 and g.published_at is null
          and ($3::uuid is null or l.stack_id = $3) and ${inAssignment('l').replace('$FAC', '$2')}
-       returning g.id, g.score, g.feedback`, [id, req.user.id, stackId]);
+       returning g.id, g.score, g.feedback, g.submission_id`, [id, req.user.id, stackId]);
     for (const g of rows) await c.query('insert into grade_revisions (grade_id, score, feedback, published, changed_by) values ($1,$2,$3,true,$4)', [g.id, g.score, g.feedback, req.user.id]);
     await audit({ db: c, actorId: req.user.id, action: 'grade.publish_bulk', entityType: 'assessment', entityId: id, details: { count: rows.length, cohortId }, ip: req.ip });
-    return rows.length;
+    return rows;
   });
   await safeSync(cohortId);
-  res.json({ ok: true, published: n });
+  await notifyGraded(n.map((g) => g.submission_id)); // one email per learner, never blocks the publish
+  res.json({ ok: true, published: n.length });
+}));
+
+// ---------------------------------------------------------------- peer review pairs
+// The facilitator sets who reviews whose document. Pairs stay inside one stack, and a learner who has already submitted keeps
+// their partner (changing it would invalidate the work they handed in).
+async function peerContext(req, assessmentId) {
+  const { cohortId, stackIds } = await scopeFor(req, req.query.cohortId);
+  const { rows: [a] } = await query(
+    `select id, title, stack_id, kind from assessments where id = $1 and cohort_id = $2 and (stack_id is null or stack_id = any($3::uuid[]))`,
+    [assessmentId, cohortId, stackIds]);
+  if (!a || a.kind !== 'peer_review') throw httpError(404, 'Peer review not found');
+  const { rows: learners } = await query(
+    `select l.id, l.full_name as name, l.stack_id, s.name as stack from learners l join stacks s on s.id = l.stack_id
+     where l.cohort_id = $1 and l.status <> 'withdrawn' and ($2::uuid is null or l.stack_id = $2) and ${inAssignment('l').replace('$FAC', '$3')}
+     order by s.name, l.full_name`, [cohortId, a.stack_id, req.user.id]);
+  return { cohortId, a, learners };
+}
+
+router.get('/assessments/:id/pairs', wrap(async (req, res) => {
+  const id = uuid(req.params.id);
+  const { a, learners } = await peerContext(req, id);
+  const ids = learners.map((l) => l.id);
+  const { rows: pairs } = await query(
+    `select pp.reviewer_id, pp.partner_id, (sub.id is not null) as locked, (pd.learner_id is not null) as partner_doc_added
+     from peer_pairs pp left join submissions sub on sub.assessment_id = pp.assessment_id and sub.learner_id = pp.reviewer_id
+     left join peer_documents pd on pd.assessment_id = pp.assessment_id and pd.learner_id = pp.partner_id
+     where pp.assessment_id = $1 and pp.reviewer_id = any($2::uuid[])`, [id, ids]);
+  res.json({
+    assessment: { id: a.id, title: a.title },
+    learners: learners.map((l) => ({ id: l.id, name: l.name, stack: l.stack, stackId: l.stack_id })),
+    pairs: pairs.map((p) => ({ reviewerId: p.reviewer_id, partnerId: p.partner_id, locked: p.locked, partnerDocAdded: p.partner_doc_added })),
+  });
+}));
+
+// Suggested balanced pairs (strong with weaker, within a stack). Nothing is saved until the facilitator confirms with PUT.
+router.post('/assessments/:id/pairs/suggest', wrap(async (req, res) => {
+  const id = uuid(req.params.id);
+  const { cohortId, learners } = await peerContext(req, id);
+  const p = await loadProgress({ cohortId, facilitatorId: req.user.id });
+  const score = new Map(p.learners.map((l) => [l.id, l.scorePct]));
+  res.json(suggestPairs(learners.map((l) => ({ id: l.id, name: l.name, stackId: l.stack_id, score: score.get(l.id) ?? NaN }))));
+}));
+
+router.put('/assessments/:id/pairs', wrap(async (req, res) => {
+  const id = uuid(req.params.id);
+  const p = z.object({ pairs: z.array(z.object({ reviewerId: z.string().uuid(), partnerId: z.string().uuid() })).max(500) }).safeParse(req.body);
+  if (!p.success) throw httpError(400, 'Send a list of reviewer and partner pairs');
+  const { cohortId, a, learners } = await peerContext(req, id);
+  if ((await query('select status from cohorts where id = $1', [cohortId])).rows[0].status === 'archived') throw httpError(409, 'This cohort is archived.');
+  const stackOf = new Map(learners.map((l) => [l.id, l.stack_id]));
+  const bad = validatePairs(p.data.pairs, stackOf);
+  if (bad) throw httpError(400, bad);
+  await tx(async (c) => {
+    const { rows: locked } = await c.query(
+      `select pp.reviewer_id, pp.partner_id from peer_pairs pp join submissions sub on sub.assessment_id = pp.assessment_id and sub.learner_id = pp.reviewer_id
+       where pp.assessment_id = $1 and pp.reviewer_id = any($2::uuid[])`, [id, [...stackOf.keys()]]);
+    const wanted = new Map(p.data.pairs.map((x) => [x.reviewerId, x.partnerId]));
+    for (const l of locked) {
+      if (wanted.get(l.reviewer_id) !== l.partner_id) throw httpError(409, 'A learner who has already submitted must keep their partner.');
+    }
+    await c.query('delete from peer_pairs where assessment_id = $1 and reviewer_id = any($2::uuid[])', [id, [...stackOf.keys()]]);
+    for (const x of p.data.pairs) {
+      await c.query('insert into peer_pairs (assessment_id, reviewer_id, partner_id, created_by) values ($1,$2,$3,$4)', [id, x.reviewerId, x.partnerId, req.user.id]);
+    }
+    await audit({ db: c, actorId: req.user.id, action: 'peer_pairs.save', entityType: 'assessment', entityId: id, details: { count: p.data.pairs.length, cohortId, title: a.title }, ip: req.ip });
+  });
+  res.json({ ok: true, saved: p.data.pairs.length });
 }));
 
 // Class schedule and links for the facilitator's own stacks (plus cohort-wide events).
