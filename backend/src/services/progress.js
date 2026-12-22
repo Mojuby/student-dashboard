@@ -80,7 +80,8 @@ async function loadProgress({ cohortId, facilitatorId = null, learnerId = null, 
         score: graded ? Number(s.score) : null, feedback: graded ? (s.feedback ?? null) : null, gradedAt: graded ? s.graded_at : null,
         // A learner is never told a draft exists: unpublished looks the same as not yet graded.
         gradeState: !s ? 'none' : (!hasGrade || (learnerView && !published)) ? 'awaiting_grade' : published ? 'published' : 'draft',
-        status: learnerStatus({ now, opensAt: a.opensAt, dueAt, isEnabled: a.isEnabled, hasSubmission: !!s, isGraded: graded }),
+        // Staff screens must not call a saved-but-unpublished grade "graded": it does not count toward scores until it is published.
+        status: !learnerView && hasGrade && !published ? 'draft' : learnerStatus({ now, opensAt: a.opensAt, dueAt, isEnabled: a.isEnabled, hasSubmission: !!s, isGraded: graded }),
       };
     });
     const enabled = cells.filter((c) => c.isEnabled);
