@@ -23,6 +23,7 @@ import AdminFeedback from './pages/AdminFeedback';
 import AdminAttendance from './pages/AdminAttendance';
 import AdminReports from './pages/AdminReports';
 import AdminScores from './pages/AdminScores';
+import AdminGrading from './pages/AdminGrading';
 import AdminSurveys from './pages/AdminSurveys';
 import LearnerSurveys from './pages/LearnerSurveys';
 
@@ -58,6 +59,7 @@ export default function App() {
         <Route path="feedback" element={<AdminFeedback />} />
         <Route path="attendance" element={<AdminAttendance />} />
         <Route path="scores" element={<AdminScores />} />
+        <Route path="grading" element={<AdminGrading />} />
         <Route path="reports" element={<AdminReports />} />
         <Route path="surveys" element={<AdminSurveys />} />
         <Route path="groups" element={<AdminGroups />} />

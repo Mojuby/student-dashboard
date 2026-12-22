@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import useCohort from '../lib/useCohort';
+import { Link } from 'react-router-dom';
 import { Banner, Card, CohortPicker } from '../components/ui';
 
 const btn = 'bg-brand-blue text-white px-4 py-2 rounded-lg font-semibold hover:bg-brand-navy disabled:opacity-50';
@@ -45,6 +46,13 @@ export default function AdminScores() {
       <Banner error={error || err} message={msg} />
       <CohortPicker cohorts={cohorts} value={cohortId} onChange={(id) => { setCohortId(id); setData(null); }} />
 
+      {data?.unpublishedTotal > 0 && (
+        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          <b>{data.unpublishedTotal} grade{data.unpublishedTotal === 1 ? ' is' : 's are'} saved but not published.</b> They are not counted below until a facilitator publishes them.
+          <Link to="/admin/grading" className="ml-3 font-semibold underline">Review and publish</Link>
+        </div>
+      )}
+
       {data && !platform && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           This cohort still reads the <b>grading sheet</b>. The numbers below are what the platform would calculate; learners do not see them yet.
@@ -81,7 +89,7 @@ export default function AdminScores() {
                   <tr key={l.id} className="border-t border-brand-border align-middle">
                     <td className="sticky left-0 bg-white py-1.5 pr-3"><span className="font-semibold">{l.name}</span><span className="block text-xs text-brand-body">{l.stack}</span></td>
                     <td className="px-1"><div className="flex gap-0.5">{[1, 2, 3, 4, 5, 6].map((w) => { const st = l.attendanceStatus[`class${w}`]; return st ? <span key={w} title={`Week ${w}: ${st}`} className={`inline-block w-5 rounded text-center text-xs font-bold ${LETTER[st][1]}`}>{LETTER[st][0]}</span> : <span key={w} title={`Week ${w}: not recorded`} className="inline-block w-5 text-center text-xs text-slate-400">–</span>; })}</div></td>
-                    <td className="px-1 tabular-nums">{[1, 2, 3, 4, 5].map((w) => l.assessments[`w${w}`] ?? '–').join(' · ')}</td>
+                    <td className="px-1 tabular-nums">{[1, 2, 3, 4, 5].map((w) => l.assessments[`w${w}`] ?? '–').join(' · ')}{l.unpublishedWeeks?.length > 0 && <span className="block text-xs font-semibold text-amber-800">Not published: {l.unpublishedWeeks.map((w) => `W${w}`).join(', ')}</span>}</td>
                     {FIELDS.map(([f, label]) => (
                       <td key={f} className="px-1"><input type="number" min="0" max={data.max[f]} step="0.5" value={value(l, f)} onChange={(e) => setEdits({ ...edits, [l.id]: { ...edits[l.id], [f]: e.target.value } })} disabled={data.cohort.status === 'archived'} aria-label={`${label} for ${l.name}`} className="w-20 rounded-lg border border-brand-line px-2 py-1" /></td>
                     ))}

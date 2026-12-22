@@ -12,6 +12,7 @@ const links = [
   { to: '/admin/assessments', label: 'Assessments', icon: '▤', badge: 'requests' },
   { to: '/admin/schedule', label: 'Schedule', icon: '▦' },
   { to: '/admin/attendance', label: 'Attendance', icon: '✓' },
+  { to: '/admin/grading', label: 'Grading', icon: '✎' },
   { to: '/admin/scores', label: 'Scores', icon: '▥' },
   { to: '/admin/surveys', label: 'Surveys', icon: '☷' },
   { to: '/admin/groups', label: 'Capstone Groups', icon: '♧' },

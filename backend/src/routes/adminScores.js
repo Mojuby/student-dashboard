@@ -21,8 +21,16 @@ router.get('/scores', wrap(async (req, res) => {
   const grades = await loadCohortGrades(c.id);
   const { rows: learners } = await query(
     `select l.id, l.full_name, s.name as stack from learners l join stacks s on s.id = l.stack_id where l.cohort_id = $1 and l.status <> 'withdrawn' order by s.name, l.full_name`, [c.id]);
+  // Grades a facilitator saved but never published. They are NOT in the totals below until published.
+  const { rows: drafts } = await query(
+    `select s.learner_id, a.week_number from grades g join submissions s on s.id = g.submission_id join assessments a on a.id = s.assessment_id
+     join learners l on l.id = s.learner_id
+     where a.cohort_id = $1 and g.published_at is null and g.score is not null and l.status <> 'withdrawn'`, [c.id]);
+  const draftBy = new Map();
+  for (const d of drafts) draftBy.set(d.learner_id, [...(draftBy.get(d.learner_id) || []), d.week_number].sort((x, y) => x - y));
   res.json({
     cohort: { id: c.id, number: c.number, name: c.name, status: c.status, gradingSource: c.grading_source },
+    unpublishedTotal: drafts.length,
     max: { softSkill: MAX_SCORE.soft_skill, bonus: MAX_SCORE.bonus_session, capstone: MAX_SCORE.capstone }, attendancePoints: ATTENDANCE_POINTS,
     learners: learners.map((l) => {
       const g = grades.get(l.id);
@@ -31,6 +39,7 @@ router.get('/scores', wrap(async (req, res) => {
         softSkill: g.softSkillBonus, bonus: g.linkedinBonus, capstone: g.capstone,
         attendanceTotal: g.totals.attendance, assessmentTotal: g.totals.assessment, qualificationPoints: g.qualificationPoints,
         total: g.totals.total === null ? null : Number(g.totals.total), grade: g.totals.grade, qualified: g.qualifiedForCapstone,
+        unpublishedWeeks: draftBy.get(l.id) || [],
       };
     }),
   });

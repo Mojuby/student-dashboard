@@ -67,6 +67,11 @@ const BADGES = {
   open: ['Open', 'bg-blue-100 text-blue-800'],
   submitted: ['Submitted', 'bg-indigo-100 text-indigo-800'],
   graded: ['Graded', 'bg-green-100 text-green-800'],
+  // Staff views: a saved grade is not "graded" for learners or scores until it is published.
+  draft: ['Saved, not published', 'bg-amber-100 text-amber-900'],
+  published: ['Published', 'bg-green-100 text-green-800'],
+  not_graded: ['Not graded', 'bg-indigo-100 text-indigo-800'],
+  not_submitted: ['Not submitted', 'bg-slate-100 text-slate-600'],
   missing: ['Missing', 'bg-red-100 text-red-800'],
   closed: ['Closed', 'bg-slate-200 text-slate-700'],
   locked: ['Locked', 'bg-slate-100 text-slate-600'],
